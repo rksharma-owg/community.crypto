@@ -1,0 +1,75 @@
+---
+name: Fork certificate-chain preflight
+'on':
+  push:
+    branches:
+      - ci/357-certificate-chain
+    paths:
+      - .github/workflows/fork-357-certificate-chain.yml
+
+permissions:
+  contents: read
+
+jobs:
+  certificate-chain:
+    name: Ansible ${{ matrix.core }} / ${{ matrix.image }} / Python ${{ matrix.target_python }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {core: '2.20', image: default, target_python: '3.10'}
+          - {core: '2.20', image: default, target_python: '3.14'}
+          - {core: '2.20', image: ubuntu2204, target_python: '3.10'}
+          - {core: '2.21', image: default, target_python: '3.11'}
+          - {core: '2.21', image: default, target_python: '3.14'}
+          - {core: '2.21', image: ubuntu2404, target_python: '3.12'}
+          - {core: '2.22', image: default, target_python: '3.13'}
+          - {core: '2.22', image: default, target_python: '3.15'}
+          - {core: '2.22', image: ubuntu2604, target_python: '3.14'}
+          - {core: devel, image: default, target_python: '3.12'}
+          - {core: devel, image: default, target_python: '3.15'}
+          - {core: devel, image: ubuntu2604, target_python: '3.14'}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ansible_collections/community/crypto
+    env:
+      CONTRIBUTION_SHA: 040083cfead07aeeac00794718abf871ad5beea1
+      ANSIBLE_CORE: ${{ matrix.core }}
+      TEST_IMAGE: ${{ matrix.image }}
+      TARGET_PYTHON: ${{ matrix.target_python }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CONTRIBUTION_SHA }}
+          persist-credentials: false
+          path: ansible_collections/community/crypto
+
+      - name: Verify test revision
+        run: |
+          test "$(git rev-parse HEAD)" = "$CONTRIBUTION_SHA"
+          git log -1 --format=%H
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          python-version: '3.14'
+          activate-environment: true
+
+      - name: Install test dependencies
+        run: |
+          if [[ "$ANSIBLE_CORE" == devel ]]; then
+            uv pip install 'ansible-core @ git+https://github.com/ansible/ansible.git@f4ea488d49a67127d7be94ea5ae642893819a640'
+          else
+            uv pip install "ansible-core==${ANSIBLE_CORE}.*"
+          fi
+          ansible-galaxy collection install -p "$GITHUB_WORKSPACE" \
+            git+https://github.com/ansible-collections/community.general.git,main \
+            git+https://github.com/ansible-collections/community.internal_test_tools.git,main
+          ansible-test --version
+
+      - name: Test certificate-chain integration target
+        run: |
+          ansible-test integration certificate_complete_chain \
+            --docker "$TEST_IMAGE" --python "$TARGET_PYTHON" --requirements -v
